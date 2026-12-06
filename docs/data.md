@@ -32,6 +32,11 @@ Most state lives in DynamoDB, one table per service, all in `us-east-1`. A coupl
 | `REGISTRATION` | `PK=EVENT#<eventId>`, `SK=REGISTRATION#<email>` | `Type` `BY_INDIVIDUAL`/`BY_TEAM` (team keyed by captain email), `Paid` flag, `Version`. |
 | `REGISTRATION_INTENT` | `PK=EVENT#<eventId>`, `SK=REG_INTENT#<email>` | Links pending Stripe session; 30-min expiry. Registration + intent + event-stats update are written in **one transaction**; paying or expiry deletes the intent. |
 
+The tournament write model — event phases, one event version, revision-staged qualifying schedules,
+bracket seed snapshots, and final standings snapshots — is described in
+[ADR-0010](../adr/0010-tournament-write-model.md). Game rows keep their own `Version`; `LastGameNo`
+remains the monotonic public game-number allocator.
+
 ### `login-api` — created by SAM (login), TTL enabled
 | Item type | Keys | Notes |
 |---|---|---|

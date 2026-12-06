@@ -22,5 +22,6 @@ Each ADR is a standalone file with a stable status:
 | 0007 | [User JWTs migrate to RS256 (login-owned key, JWKS verification)](0007-user-jwts-rs256.md) | Accepted | 2026-08-31 |
 | 0008 | [Session & admin hygiene in the existing login (security hardening)](0008-session-admin-hygiene.md) | Accepted | 2026-08-31 |
 | 0009 | [Player history via participation index + team-history stamping](0009-player-history-participation-index.md) | Accepted | 2026-09-02 |
+| 0010 | [Tournament write model uses phases, revisions, and snapshots](0010-tournament-write-model.md) | Accepted | 2026-12-05 |
 
 Numbering is global (not per-RFC). RFCs and system docs reference ADRs by number.
