@@ -37,6 +37,12 @@ decision lives, plus a couple of cross-cutting notes that aren't per-feature que
 | D26 | Free agents | RFC-0001 [§Open decisions](0001-teams-and-rosters.md#open-decisions) |
 | D32 | Event media storage shape | RFC-0006 [§Open decisions](0006-event-media-and-page-redesign.md#open-decisions) |
 | D33 | Legacy event media fields | RFC-0006 [§Open decisions](0006-event-media-and-page-redesign.md#open-decisions) |
+| D34 | Field list shape | RFC-0008 [§Open decisions](0008-multi-field-scheduling.md#open-decisions) |
+| D35 | Field assignment automation | RFC-0008 [§Open decisions](0008-multi-field-scheduling.md#open-decisions) |
+| D36 | Games-out semantics with multiple fields | RFC-0008 [§Open decisions](0008-multi-field-scheduling.md#open-decisions) |
+| D37 | Field scheduling conflict rules | RFC-0008 [§Open decisions](0008-multi-field-scheduling.md#open-decisions) |
+| D38 | Field rename/delete lifecycle | RFC-0008 [§Open decisions](0008-multi-field-scheduling.md#open-decisions) |
+| D39 | Public `fieldName` join | RFC-0008 [§Open decisions](0008-multi-field-scheduling.md#open-decisions) |
 
 ## Cross-cutting (not per-feature product questions)
 
