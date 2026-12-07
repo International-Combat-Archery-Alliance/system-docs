@@ -49,6 +49,9 @@ Small, shared resources; the per-service tables live in each service's SAM templ
 
 **Nothing is auto-deployed.** CI (GitHub Actions) is build/test/lint only (`go build`, `go test`, `go generate`, `bun lint/build`); there are no deploy jobs, no workflow secrets, no environments in any repo.
 
+End-to-end browser coverage for the event/competition flows is proposed in
+[RFC-0007](../rfcs/0007-playwright-e2e-event-flows.md) (draft; not yet in CI).
+
 | Asset | How it deploys | Notes |
 |---|---|---|
 | Backend services | `make build && sam deploy` (per repo) | Requires AWS creds; `samconfig.toml` per stack; `confirm_changeset=true`. |
