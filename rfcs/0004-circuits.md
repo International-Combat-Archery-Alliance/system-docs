@@ -4,6 +4,7 @@
 > Depends on: RFC-0001 (teams), RFC-0002 (events/finalize)
 > Decisions: ADR-0001 (co-location), ADR-0009 (finalize stamping)
 > Open product choices: §Open decisions (below)
+> Current-state implementation plan: [Circuit MVP implementation plan](0004-circuits-implementation-plan.md) (draft recommendations, not yet approved)
 
 ## 1. Background
 
