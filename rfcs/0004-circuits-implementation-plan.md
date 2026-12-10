@@ -580,3 +580,27 @@ A small backend-only spike, with no UI, production mutation, qualification, or r
 ### Final verification statement
 
 The plan above is grounded in the listed remote-main SHAs and the fetched production OpenAPI contract. Worker findings were used for docs, backend storage/finalization, frontend/E2E, and Linear inventory; critical finalize/snapshot/roster shapes were also directly checked. No repositories or Linear issues were modified. Runtime and production-data items explicitly marked unknown remain for the spike/rollout, not assumptions baked into the MVP.
+
+---
+
+## 15. Post-plan RFC-0002 Linear reconciliation addendum
+
+After the initial plan was completed, a direct read of the full RFC-0002 Linear project found 18 issues, including nine still marked In Progress. Section 3.5 named only INT-44 from that group, so the initial Linear inventory was incomplete. A user-authorized DeepSeek subagent then reconciled each issue against the merged backend/frontend code and deployment evidence. This addendum records the final state; it does not change the proposed circuit architecture or MVP effort materially.
+
+All nine issues are now **Done**, with completion comments citing the merged PRs. Five descriptions were corrected to distinguish delivered behavior from stale or residual scope:
+
+| Issue | Final scope/evidence | Residual tracking |
+|---|---|---|
+| INT-44 — Event status/transitions | Updated to the shipped ADR-0010 model: default SETUP, PATCH preservation, SETUP→QUALIFYING, QUALIFYING/PLAYOFFS→FINALIZED, bracket-gated PLAYOFFS, and terminal FINALIZED. Original OPENED/IN_PROGRESS wording is retained as history. | Whether a future dedicated lifecycle should replace PATCH→FINALIZED remains in INT-61. |
+| INT-45 — Games domain/ports | Delivered by #154; current game domain, ports, statuses, and tests. Current IN_PROGRESS status exceeds the original status set. | None. |
+| INT-46 — Dynamo game adapter/GSI rule | Updated for revision-scoped qualifying and playoff key layouts, deterministic ordering, and no GSI attributes on GAME items. | The circuit proposal's new CIRCUIT master-list use of GSI1 remains a deliberate convention/docs change, not an existing pattern. |
+| INT-47 — Round-robin generator | Delivered by #154 with deterministic fixtures. | None. |
+| INT-48 — Swiss generator | Delivered by #154, including bounded backtracking and random-field fixtures. Tiny fields are refused with a round-robin requirement rather than silently switched. | None. |
+| INT-49 — Games OpenAPI/handlers | Narrowed to delivered games reads, generation, manual schedule CRUD, results, standings, and atomic PATCH finalization with frozen FinalStandings. | POST recompute, audited unfinalize, team-history result stamping, and finalizeCompleteAt remain in INT-61. |
+| INT-50 — Standings/DNS | Updated for current INT-62 semantics: legal draws, a draws column, forfeit scores excluded from PF/PA, default NET→WINS→PF→NAME ordering, CONFIRMED-only standings, and zero-counted-game DNS. | Zero-game finalize warning and history placement stamping remain in INT-61. |
+| INT-51 — Admin participation seed | Delivered by #154 with confirmed participation and team-history creation while preserving the legacy payment flow. | Snapshot adjustment, late-team support, and Stage C lifecycle remain deferred by the original ticket. |
+| INT-55 — Teams-lite create/get | Delivered and now exceeded by #154; description notes current PATCH update and name-sorted list while retaining the original no-roster/no-archive boundaries. | None. |
+
+INT-53 remains Backlog and untouched for Boston reconstruction/history wiring. INT-61 remains Backlog and untouched for recompute, audited unfinalize, history/result stamping, finalizeCompleteAt, and related finalize-warning semantics. Its description should be refreshed before implementation because the current code now does provide finalize locking and frozen official standings; it does not provide the full stamping/reopen lifecycle.
+
+No new circuit prerequisite was hidden by the omitted ticket inventory. The correction is primarily a Linear closeout and documentation-accuracy update. INT-49 and INT-50 were closed only after explicitly moving their residual lifecycle behavior into the already-existing INT-61 scope, not by discarding it.
