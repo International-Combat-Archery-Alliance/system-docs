@@ -59,12 +59,16 @@ Team history:           PK = "TEAM#<teamId>"               SK = "EVENT#<eventId>
                         eventId, eventName, eventDate, registrationId, status, result
 ```
 
-**GSI rule (blocking/pinning):** only **EVENT masters** (`GSI1PK="EVENT"`) and **TEAM masters**
-(`GSI1PK="TEAM"`, `GSI1SK="NAME#<normalizedName>#<teamId>"` — the new `TEAM_NAME` index) carry
-`GSI1PK`/`GSI1SK`. Participation, membership, history, GAME, and CIRCUIT items carry **no
-GSI attributes — enforced by an adapter test that proves `GetEvents` (GSI1 query,
-`begins_with(GSI1SK,"EVENT#")`) returns exactly event masters after every item type is written.**
-This prevents any new item type from silently corrupting the site's events listing.
+**GSI rule (blocking/pinning):** only **EVENT masters** (`GSI1PK="EVENT"`,
+`GSI1SK="EVENT#<startTime>#<eventId>"`), **TEAM masters** (`GSI1PK="TEAM"`,
+`GSI1SK="NAME#<normalizedName>#<teamId>"` — the new `TEAM_NAME` index), and **CIRCUIT items**
+(master `GSI1PK="CIRCUIT"`; membership `GSI1PK="EVENT#<eventId>"`; contribution
+`GSI1PK="TEAM#<teamId>"` — RFC-0004 §3) carry `GSI1PK`/`GSI1SK`. Participation, roster membership,
+history, GAME, and every other item type carry **no GSI attributes**. The rule is enforced by an
+adapter test that proves `GetEvents` (GSI1 query, `begins_with(GSI1SK,"EVENT#")`) returns exactly
+event masters and `ListTeams` (`GSI1PK="TEAM"`) returns exactly team masters after every item type —
+including CIRCUIT rows — is written. This prevents any new item type from silently corrupting the
+events or teams listings.
 
 The `TEAM_NAME` GSI must be added to **`infra/main.tf`, `icaa.world/docker-compose.yml`
 dynamo-setup, and `dynamo/db_test.go` together**, and the adapter should fail fast at startup if the
@@ -96,8 +100,8 @@ event-registration transaction (§6), not a post-hoc write.
 - **Event eligibility** uses the existing `event.allowedTeamSizeRange` check against the event
   **roster snapshot** size. Snapshot defaults to the team's ACTIVE roster at entry; admins adjust it
   (someone can't make it), bounded by the range.
-- **Roster change effects:** eligibility for circuits uses the snapshot (and `rosterSizeAtEvent`)
-  frozen at finalize — post-finalize snapshot edits cannot retroactively change it (RFC-0004).
+- **Roster change effects:** the event snapshot (and `rosterSizeAtEvent`) is frozen at finalize;
+  nothing ranks or disqualifies a team from it — circuits are roster-free (RFC-0004 §6).
 - **A team has at most one participation row per event** — enforced by `AttributeNotExists` on the
   participation key (a second entry → 409; explicit re-activation path).
 - **Registration close stays time-based** — the existing `registrationCloseTime` is the sole trigger;

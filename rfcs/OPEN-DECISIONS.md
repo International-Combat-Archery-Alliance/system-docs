@@ -1,9 +1,10 @@
 # Open team decisions — index
 
 League-rule and product choices the ICAA team must confirm. **Each RFC owns the decisions that apply
-to it**, in an `## Open decisions` section — marked `[ ]` until confirmed, `[x] (date)` once decided
-— so a question lives next to the design it constrains. This page is the **index** of where each
-decision lives, plus a couple of cross-cutting notes that aren't per-feature questions.
+to it**, in an `## Open decisions` section — marked `[ ]` until confirmed, `[x] (date)` once decided,
+with a state suffix (`deferred`, `removed`) where the decision narrows or drops the feature — so a
+question lives next to the design it constrains. This page is the **index** of where each decision
+lives, plus a couple of cross-cutting notes that aren't per-feature questions.
 
 ## Index
 
@@ -20,16 +21,16 @@ decision lives, plus a couple of cross-cutting notes that aren't per-feature que
 | D9 | Placement authority | RFC-0003 [§Open decisions](0003-playoffs.md#open-decisions) |
 | D10 | Points for playoff depth | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
 | D11 | Stuck brackets | RFC-0003 [§Open decisions](0003-playoffs.md#open-decisions) |
-| D12 | `fieldSizeEffect` | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
-| D13 | `eligibilityMode` | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
-| D14 | Stability bar | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
-| D15 | Roster lock window | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
+| D12 | `fieldSizeEffect` — **resolved (2026-12-13): `NONE`** | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
+| D13 | `eligibilityMode` — **deferred (roster-free standings)** | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
+| D14 | Stability bar — **deferred** | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
+| D15 | Roster lock window — **deferred** | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
 | D16 | Tied placements | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
-| D17 | Drop-lowest | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
-| D18 | Mid-season join | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
-| D19 | Qualification shortfall | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
-| D20 | Qualified-team declines | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
-| D21 | Main event as a member event | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
+| D17 | Drop-lowest — **resolved (2026-12-13): 0 (off)** | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
+| D18 | Mid-season join — **removed (implicit entrants)** | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
+| D19 | Qualification shortfall — resolved 2026-09-01; qualification deferred | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
+| D20 | Qualified-team declines — resolved 2026-09-01; qualification deferred | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
+| D21 | Main event as a member event — **deferred (no qualification in MVP)** | RFC-0004 [§Open decisions](0004-circuits.md#open-decisions) |
 | D22 | Player on multiple teams | RFC-0001 [§Open decisions](0001-teams-and-rosters.md#open-decisions) |
 | D23 | Team name uniqueness | RFC-0001 [§Open decisions](0001-teams-and-rosters.md#open-decisions) |
 | D24 | Post-launch team merges | RFC-0001 [§Open decisions](0001-teams-and-rosters.md#open-decisions) |
@@ -64,7 +65,13 @@ decision lives, plus a couple of cross-cutting notes that aren't per-feature que
 - **D31 — Roster-free games MVP** — recorded (2026-10-07, INT-44..54): RFC-0002 ships on
   RFC-0001 teams-lite (Team master only, `captainPlayerId` nullable, permissive roster validation
   behind a flag) + admin participation seed (`CONFIRMED` direct, `snapshot=[]`, Stage C deferred);
-  RFC-0004 contribution rows and the player history index ship after (additive, re-finalize heals).
+  RFC-0004 contribution rows (written in the event finalize transaction) and the player history
+  index ship after (additive, re-finalize heals).
+- **Circuit MVP scope** — recorded (2026-12-13, INT-77): circuits ship **standings-only**.
+  Contribution rows are written atomically in the event finalize transaction, entrants are implicit,
+  and standings are aggregated on read. Qualification (D19–D21) and roster eligibility (D13–D15) are
+  deferred; field-size scaling (D12) and drop-lowest (D17) are resolved off; mid-season join (D18)
+  is removed. See [RFC-0004](0004-circuits.md).
 
 ## How to use this
 

@@ -1,186 +1,210 @@
 # RFC-0004: Circuits
 
-> Status: **Draft** · Date: 2026-08-31 (revised after adversarial review)
+> Status: **Draft** · Date: 2026-12-13 (revised to the approved standings-only MVP scope)
 > Depends on: RFC-0001 (teams), RFC-0002 (events/finalize)
 > Decisions: ADR-0001 (co-location), ADR-0009 (finalize stamping)
 > Open product choices: §Open decisions (below)
-> Current-state implementation plan: [Circuit MVP implementation plan](0004-circuits-implementation-plan.md) (draft recommendations, not yet approved)
 
 ## 1. Background
 
-A **circuit** is one-to-many events across which teams earn points, with a **main
-event/championship** at the end that the top teams qualify for. Point systems and roster-stability
-rules vary by circuit and are **configurable per circuit**. This RFC wires points into the event
-finalize stamping transaction (RFC-0002 §6, ADR-0009) using **idempotent per-event contribution
-items** (review fix — safer than read-modify-write standing rows), and models roster eligibility so
-it cannot be gamed by late roster additions.
+A **circuit** is a named grouping of member events. Teams earn points at each member event from the
+circuit's placement→points table, and the leaderboard is the sum across member events.
+
+The MVP is **standings-only**. There is no qualification, no roster eligibility, no minimum-events
+rule, and no minimum-field rule. Four constraints shape the design:
+
+- **Contributions are written at finalize.** Each finalized member event writes one contribution row
+  per `FINAL_STANDINGS` entry, inside the same `TransactWriteItems` that finalizes the event
+  (RFC-0002 §6, ADR-0009). There is no recompute/publish pipeline.
+- **Entrants are implicit.** Every team in a member event's final standings appears in the circuit;
+  there is no team-entry list and no join date.
+- **Standings are aggregated on read.** No stored totals; the standings endpoint sums contribution
+  rows from the circuit partition.
+- **No new index.** Circuit items reuse GSI1: `CIRCUIT` for the circuit list, `EVENT#<eventId>` for
+  reverse membership at finalize, `TEAM#<teamId>` for a future team look-back page.
 
 ## 2. Goals / Non-goals (v1)
 
 ### Goals
-- Circuit entity: details + member events + participating teams + configurable settings.
-- **Per-circuit points table** (placement → points), applied from each member event's final
-  placements when the event finalizes.
-- Circuit **standings** (total points, eligibility, qualification flags) in API + UI.
-- Qualification target: the circuit's main event, filled by top **eligible** teams.
-- **Roster eligibility evaluated on frozen event snapshots**, not the live ACTIVE roster.
+- Circuit entity: name, description, dates, status, member events in `orderIndex` order.
+- **Per-circuit points table** (`DefaultPoints`) with an optional per-event `PointsOverride`.
+- Contribution rows written from frozen final placements at finalize — one per entrant, including
+  DNS/unplaced at zero.
+- Public **standings**: sum of contribution points per team, deterministic order.
+- Admin membership management: add/remove/reorder member events, set an override.
+- GSI1 access patterns so a team look-back page is additive later (no migration).
 
 ### Non-goals (defer)
-- Player/individual circuits (v1 is team circuits; free-agent events coexist but are not scored).
-- Transfer points, team splits/merges mid-circuit, wildcards, tiebreaker tournaments.
-- Circuit entry fees or application workflow (admin assigns teams).
+- **Qualification**: no championship field, no main event, no `numQualifiers`/`minEvents`
+  (D19–D21).
+- **Roster eligibility**: no minimum roster size, stability rule, or roster lock (D13–D15).
+- **Scoring adjustments**: no drop-lowest (D17), no field-size scaling or minimum field (D12).
+- **Explicit team entries and mid-season join** (D18) — entrants are implicit.
+- Recompute/publish pipeline, historical/Boston circuit data, team look-back UI, player/individual
+  circuits, circuit entry fees or application workflow.
 
 ## 3. Data model (additions to the `event-registration` table)
 
-```
-Circuit master:        PK = "CIRCUIT#<circuitId>"      SK = "CIRCUIT#<circuitId>"
-                       id, name, description, startDate, endDate,
-                       status (PLANNED|ACTIVE|COMPLETED), mainEventId,
-                       settings (§4), Version
+| Item | PK | SK | GSI1PK | GSI1SK |
+|---|---|---|---|---|
+| Circuit master | `CIRCUIT#<circuitId>` | `CIRCUIT#<circuitId>` | `CIRCUIT` | `CIRCUIT#<startDate>#<circuitId>` |
+| Membership | `CIRCUIT#<circuitId>` | `EVENT#<eventId>` | `EVENT#<eventId>` | `CIRCUIT#<circuitId>` |
+| Contribution | `CIRCUIT#<circuitId>` | `EVENT#<eventId>#TEAM#<teamId>` | `TEAM#<teamId>` | `CIRCUIT#<circuitId>#EVENT#<eventId>` |
 
-Circuit membership:    PK = "CIRCUIT#<circuitId>"      SK = "EVENT#<eventId>"
-                       circuitId, eventId, orderIndex
+- **Master fields:** `id`, `name`, `description`, `startDate`, `endDate`, `status`
+  (`PLANNED|ACTIVE|COMPLETED`), `DefaultPoints`, `Version`.
+- **Membership fields:** `circuitId`, `eventId`, `orderIndex`, `PointsOverride?`.
+- **Contribution fields:** `circuitId`, `eventId`, `teamId`, `frozenTeamName`, `Placement *int`,
+  `Points`, `PointsSource` (`DEFAULT|OVERRIDE` — which table produced the row).
 
-Circuit team entry:    PK = "CIRCUIT#<circuitId>"      SK = "TEAM#<teamId>"
-                       circuitId, teamId, joinedAt, Version
+One partition per circuit holds the master, its memberships, and its contributions, so the standings
+read is a single `Query(PK=CIRCUIT#<circuitId>)`.
 
-Circuit contribution:  PK = "CIRCUIT_CONTRIBUTION#<circuitId>"   SK = "EVENT#<eventId>#TEAM#<teamId>"
-                       circuitId, eventId, teamId, points, placement,
-                       eligible (bool — snapshot met minRosterSize at this event)
-                       (idempotent keyed put — NO read-modify-write; aggregation on read)
-```
+- **`Placement` is `*int` with `omitempty`**: `nil` for DNS and unplaced entries. The frozen team name
+  is stored on the row so a later team rename does not rewrite history.
+- **`DefaultPoints`/`PointsOverride` are placement→points maps** (`map[int]int`). DynamoDB map keys
+  are strings, so placement keys are serialized as strings: `{"1":100,"2":80,…}`.
+- Contribution rows carry team-scoped GSI attributes from day one even though the team look-back page
+  is a follow-up; nothing reads `GSI1PK=TEAM#…` for circuits in the MVP.
 
-Circuit standings are **aggregated on read** from contribution items (tens of teams × few events —
-trivial) and sorted in the handler; `dropLowest` and eligibility exclusions are **read-time
-projections**, never stored mutations. The circuits list endpoint is documented as Scan/in-memory
-sort at ICAA scale (acceptable; adding a `CIRCUIT` GSI later would require amending the pinned
-only-EVENT/TEAM GSI rule + its adapter test — RFC-0001/0002).
-
-## 4. Circuit settings (point system & roster rules)
+## 4. Settings: the points table
 
 ```yaml
-settings:
-  points:
-    placement: {1: 100, 2: 80, 3: 65, 4: 55, 5: 45, 6: 35, 7: 25, 8: 15}   # 1..N by placement
-  scoring:
-    minEvents: 2                 # min member events to qualify
-    dropLowest: 0                # drop N lowest-scoring events (read-time)
-    fieldSizeEffect: SCALE       # NONE | SCALE — REQUIRES DECISION (default recommendation: SCALE)
-  roster:
-    minRosterSize: 6             # snapshot size required to EARN points at an event
-    maxRosterSize: 8
-    eligibilityMode: HOLD         # HOLD | FORFEIT | UNRANKED — REQUIRES DECISION (default: HOLD)
-    lockHoursBeforeEvent: 0       # future (roster lock window), not enforced v1
-  qualification:
-    numQualifiers: 8
-    requireEligible: true         # must be ELIGIBLE at qualification time
-    shortfall: RUN_SHORT          # resolved (D19): admin-managed — computed list is a suggestion
-    declines: NEXT_ELIGIBLE       # resolved (D20): admin-managed — next-eligible suggestion, admin confirms
+DefaultPoints:                      # placement → points; string keys in DynamoDB
+  "1": 100
+  "2": 80
+  "3": 65
+  "4": 55
+  "5": 45
+  "6": 35
+  "7": 25
+  "8": 15
 ```
 
-## 5. Points flow (the finalize stamping transaction)
+A membership may carry its own `PointsOverride` with the same shape, replacing `DefaultPoints` for
+that one event.
 
-When a member event finalizes (RFC-0002 §6, ADR-0009):
+Resolution per contribution row, in order:
 
-1. Compute the bracket-adjusted `placement` per team, plus which teams are **DNS / never placed**
-   (zero completed/forfeit games → RFC-0002 §5). **DNS teams earn no points.**
-2. For each placed circuit-entrant team: `points = settings.points.placement[p]`; `eligible = team's
-   event snapshot size ≥ minRosterSize` (the `rosterSizeAtEvent` frozen at finalize).
-3. **Write a `CIRCUIT_CONTRIBUTION#…` item per (event, team) — idempotent keyed put** (no
-   accumulate-then-write, no races between concurrent finalizes/recomputes), in finalize's single
-   bounded stamping transaction (RFC-0002 §6, ADR-0009), **tracked by `finalizeCompleteAt`**.
-4. **Recompute = RFC-0002's `recompute`** (deterministic re-derivation from committed games + frozen
-   snapshots). The circuit `recompute` endpoint (§8) is the alias. Point-table edits, backfills, and
-   membership changes trigger recompute — which must **delete stale contribution items** for removed
-   member events/teams (keyed puts only add/overwrite), never mutate a stored `totalPoints`.
+1. `PointsOverride` on the membership, when present — `PointsSource=OVERRIDE`.
+2. `DefaultPoints` on the circuit master — `PointsSource=DEFAULT`.
+3. A placement beyond the table's largest key scores 0.
+4. A nil placement (DNS/unplaced) scores 0 and is still written as a row.
 
-## 6. Roster eligibility (the "keep your points" rule) — non-gameable
+Points are resolved **once, at finalize**, and frozen on the row. Editing `DefaultPoints` later
+changes future finalizes only; it does not re-score finalized events.
 
-- **Earn points at event E:** team's **snapshot at E** meets `minRosterSize` (stored as
-  `eligible` on the contribution item at finalize; the snapshot is frozen — post-finalize edits can't
-  help).
-- **Keep/rank points (circuit level):** `eligibilityMode`:
-  - `HOLD` (recommended default): points retained; team marked `INELIGIBLE` (excluded from
-    qualification) until their *current snapshot across the season* meets the bar.
-  - `FORFEIT`: contributions from ineligible events are **excluded at read time** (never a stored
-    mutation).
-  - `UNRANKED`: teams below the bar are excluded from the standings list at read time.
-- **The bar is evaluated on event snapshots, never the live ACTIVE roster** (the live roster can be
-  padded the night before qualification; snapshots cannot). A team is considered stable if its
-  season snapshots (e.g. min snapshot size over member events, or the last N — product choice) meet
-  `minRosterSize`. Retro/prospective semantics are a decision (§Open decisions).
-- When the roster-evaluation rule is violated, teams get the `eligibilityMode` treatment **at read
-  time** — the standings endpoint computes eligibility flags and hides/excludes rows accordingly.
+## 5. Points flow (inside the event finalize transaction)
 
-## 7. Qualification
+Finalize is a PATCH of the event to `FINALIZED` (RFC-0002 §6). Circuit work happens in the same
+request:
 
-- Sort circuit standings by `totalPoints` (default tiebreak: points → best single placement → event
-  count → name — configurable).
-- Take top `numQualifiers` teams meeting `minEvents` + eligible; resolve **shortfall/declines** per
-  `settings.qualification` (decisions D19/D20 in §Open decisions). **The computed list is a
-  suggestion**: the championship field is **admin-managed** — admins review and set the final
-  `qualifiedTeamIds` on the CIRCUIT item.
-- The **main event as a member event is a decision** — if allowed, its own finalize happens after
-  qualification and its results must NOT re-rank the already-computed qualification list (guard).
-- Qualification is an admin action (`POST .../qualify`); the qualified list populates the
-  championship participation via RFC-0001 (admin-confirmed).
+1. `BuildFinalStandings` produces the frozen entries — bracket-adjusted `placement` (`*int`), or
+   `nil` for DNS/unplaced (RFC-0003 §6).
+2. One GSI1 reverse-membership query (`GSI1PK=EVENT#<eventId>`) lists the event's member circuits;
+   one `GetItem` per circuit master loads `DefaultPoints`.
+3. For each member circuit and each final-standings entry, build one contribution row: placed →
+   `Points = (PointsOverride ?? DefaultPoints)[placement]`; DNS/unplaced → `Placement=nil, Points=0`;
+   placement beyond the table → 0. `PointsSource` records which table was used.
+4. `FinalizeEvent` writes, in one `TransactWriteItems`: the updated event, the `FINAL_STANDINGS`
+   record, and one contribution `Put` per row — `2 + N×M` actions for `N` entries and `M` member
+   circuits.
+5. **Budget guard:** finalize validates the action count first and refuses above 90 actions with a
+   descriptive error naming the event, member-circuit count, and entrant count — leaving headroom
+   under DynamoDB's 100-action cap.
+6. **Idempotency:** the `FINAL_STANDINGS` `Put` is conditioned on `attribute_not_exists(PK)`. A retry
+   after a successful finalize sees the record and skips the finalize branch, so contribution rows
+   are not rewritten.
+
+Two consequences:
+
+- **Removed member events leave orphaned contribution rows.** The standings read keeps contribution
+  rows only for events still in the membership set; the rest are simply not read, and nothing deletes
+  them.
+- **Points are frozen at finalize.** There is no re-score path in the MVP. A later correction path
+  (event unfinalize → edit → finalize) would rewrite them through this same flow.
+
+## 6. Roster eligibility — removed
+
+Out of MVP scope. Standings are roster-free: a team's points do not depend on roster size, snapshot,
+or stability, and contribution rows carry no eligibility flag. D13–D15 are **deferred**, not
+dropped — roster rules need real snapshot data before they can return.
+
+## 7. Qualification — removed
+
+Out of MVP scope. There is no `numQualifiers`, `minEvents`, `requireEligible`, `qualify` endpoint, or
+main-event scoring. D19/D20 record the admin-managed rule for when qualification lands; D21 (main
+event as a member event) is deferred with it.
 
 ## 8. API surface
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/events/v1/circuits` | public | List (Scan/in-memory at v1 scale) |
+| GET | `/events/v1/circuits` | public | List circuits (GSI1 `GSI1PK=CIRCUIT`, ordered by start date) |
 | POST | `/events/v1/circuits` | admin | Create circuit |
-| GET | `/events/v1/circuits/{circuitId}` | public | Detail + settings + events + teams |
-| PATCH | `/events/v1/circuits/{circuitId}` | admin | Update settings / status |
-| POST | `/events/v1/circuits/{circuitId}/events` | admin | Add member event(s) |
-| DELETE | `/events/v1/circuits/{circuitId}/events/{eventId}` | admin | Remove member event (recompute) |
-| POST | `/events/v1/circuits/{circuitId}/teams` | admin | Add team |
-| GET | `/events/v1/circuits/{circuitId}/standings` | public | Aggregated points + eligibility flags |
-| POST | `/events/v1/circuits/{circuitId}/recompute` | admin | Re-derive standings (alias of RFC-0002 recompute) |
-| POST | `/events/v1/circuits/{circuitId}/qualify` | admin | Compute qualified teams |
+| GET | `/events/v1/circuits/by-id/{circuitId}` | public | Detail + `DefaultPoints` + member events in `orderIndex` order |
+| PATCH | `/events/v1/circuits/by-id/{circuitId}` | admin | Update fields/settings (`Version` in body) |
+| POST | `/events/v1/circuits/by-id/{circuitId}/events` | admin | Add member event (optional `PointsOverride`) |
+| PATCH | `/events/v1/circuits/by-id/{circuitId}/events/{eventId}` | admin | Reorder or replace `PointsOverride` |
+| DELETE | `/events/v1/circuits/by-id/{circuitId}/events/{eventId}` | admin | Remove member event |
+| GET | `/events/v1/circuits/by-id/{circuitId}/standings` | public | Aggregated standings (strongly consistent) |
 
-## 9. Open product questions (schema is ready; org must decide)
+The `by-id` shape avoids the ServeMux wildcard ambiguity documented in `spec/api.yaml:306-317`.
+There are **no teams endpoints, no recompute, and no qualify** operations.
 
-Consolidated in §Open decisions below; the ones blocking correct circuit implementation:
-`eligibilityMode` default + whose snapshots count toward the "stay stable" bar (retro vs prospective);
-`fieldSizeEffect` (small-event farming); tie splits for shared placements; `dropLowest` timing;
-points for playoff depth (now well-defined via `placement`);
-main-event-as-member-event; mid-season joins (points from join date, default).
-(Qualification shortfall/declines — D19/D20 — were **resolved** at design review: admin-managed field.)
+**Standings read:** strongly-consistent `Query(PK=CIRCUIT#<circuitId>)`, keep rows whose SK contains
+`#TEAM#`, restrict to events still in the membership set, group by `teamId`, sum `Points`, and sort
+points ↓ → best placement ↑ → name ↑ → id ↑.
+
+## 9. Open product questions
+
+Two choices remain; each has a recorded default, so neither blocks implementation:
+
+- **D10 — default points table.** Confirm the per-circuit default (`1:100 … 8:15`) or supply a league
+  table. The table lives on the circuit master, so a league-specific table is configuration, not
+  code.
+- **D16 — tied placements.** A shared placement integer awards the **higher** placement's points
+  (recommended). Placement is normally a total order (RFC-0003 §6), so this is a defensive rule.
+
+Resolved, deferred, or removed in this revision: D12 field-size effect → `NONE`; D17 drop-lowest → 0;
+D18 mid-season join → removed; D13–D15 roster eligibility → deferred; D19–D21 qualification and main
+event → deferred (the D19/D20 rules stand for when qualification lands).
 
 ## 10. UI (icaa.world)
 
-- `/circuits` list; `/circuits/:circuitId` detail + **standings table** (points, eligible/qualified
-  badges); event pages link to their circuit.
-- Admin console: circuit builder (settings incl. points table), membership management, recompute +
-  qualify actions (scoped like all admin UI — net-new work).
+- `/circuits` list; `/circuits/:circuitId` detail + **standings table** (rank, team, points; a
+  per-event breakdown can be derived from the same contribution rows). Event pages can link to their
+  circuits via the reverse-membership GSI1 query.
+- Admin console: circuit create/edit (including `DefaultPoints`), membership add/remove/reorder and
+  per-event override. No qualify or recompute actions (net-new admin work).
 
 ## 11. Checklist
 
-- [ ] `circuits/` domain: Circuit, settings, membership, contribution aggregates + ports
-- [ ] Circuit CRUD + membership + team entry endpoints + tests
-- [ ] Contribution writes in finalize's stamping transaction (idempotent) + recompute
-- [ ] Eligibility from frozen snapshots (`rosterSizeAtEvent`), read-time modes
-- [ ] Qualification + shortfall/declines handling; main-event guard
-- [ ] Frontend circuit pages + admin builder
-- [ ] Update `system-docs/docs/data.md` + `services.md`
+- [ ] `circuits/` domain: circuit, membership, contribution, points resolution + ports
+- [ ] Circuit CRUD + membership endpoints (by-id routes) + tests
+- [ ] Contribution rows in the finalize transaction: implicit entrants, frozen points, budget guard
+- [ ] Standings read (aggregate + deterministic sort) + tests
+- [ ] GSI1 `CIRCUIT`/`EVENT#`/`TEAM#` access patterns + adapter isolation test
+- [ ] Frontend circuit list/detail + admin builder
+- [ ] Update `system-docs/docs/services.md` (data model is already recorded in `docs/data.md`)
+- [ ] Follow-ups: team look-back page, roster eligibility (D13–D15), qualification (D19–D21),
+      historical/Boston data
 
 ## Open decisions
 
 League-rule/product choices specific to circuits. Keep global `D#`s; the
-[index](../OPEN-DECISIONS.md) maps every decision to its owning RFC.
+[index](OPEN-DECISIONS.md) maps every decision to its owning RFC.
 
 | # | Decision | Recommended default | Status |
 |---|---|---|---|
-| D10 | **Points for playoff depth** — the circuit points table keys on `placement`, so a semifinalist beats a round-1 loser. Confirm the default table (1:100, 2:80, 3:65, 4:55, 5:45, 6:35, 7:25, 8:15) or provide a league table. | Default table ($5) | [ ] |
-| D12 | **`fieldSizeEffect`** — with the flat top-8 table, winning a 4-team scrimmage pays the same as winning a 12-team event (farming risk). Default: `SCALE` (points scaled by field size) or a min-field rule (e.g. < K teams award no points). | SCALE or min-field ≥ 5 | [ ] |
-| D13 | **`eligibilityMode`** — what happens when a team's season snapshots fall below `minRosterSize`: HOLD (points kept, ineligible for qualification), FORFEIT (ineligible-event contributions excluded at read time), UNRANKED (hidden from standings at read time). | HOLD | [ ] |
-| D14 | **Stability bar** — which snapshots count toward "roster stays stable": min snapshot size over member events? last N events? retro or prospective from the moment of the drop? | Min snapshot size across member events; prospective | [ ] |
-| D15 | **Roster lock window** — freeze roster changes N hours before each event (`lockHoursBeforeEvent`). Enforce in v1 or document as future? | Future (v1 documents only) | [ ] |
+| D10 | **Default points table** — the table keys on `placement`, so a semifinalist beats a round-1 loser. Confirm the default per-circuit table, or supply a league table via `DefaultPoints`. | `{1:100, 2:80, 3:65, 4:55, 5:45, 6:35, 7:25, 8:15}` | [ ] |
+| D12 | **`fieldSizeEffect`** — whether points scale with field size or small fields award nothing. **Resolved: `NONE`.** A flat table scores every member event; no scaling and no minimum-field rule. | `NONE` | [x] (2026-12-13) |
+| D13 | **`eligibilityMode`** — HOLD / FORFEIT / UNRANKED when a team's roster falls below the bar. **Deferred:** standings are roster-free and no eligibility field is stored. | Deferred out of MVP | [x] (2026-12-13, deferred) |
+| D14 | **Stability bar** — which season snapshots count toward "roster stays stable". **Deferred** with roster eligibility. | Deferred out of MVP | [x] (2026-12-13, deferred) |
+| D15 | **Roster lock window** — freeze roster changes N hours before an event. **Deferred** with roster eligibility. | Deferred out of MVP | [x] (2026-12-13, deferred) |
 | D16 | **Tied placements** — teams sharing a placement integer both get the higher placement's points? | Both get higher placement | [ ] |
-| D17 | **Drop-lowest** — per-team across-events; applied at read time. Confirm on/off and `dropLowest` count. | 0 (off) in v1; read-time when on | [ ] |
-| D18 | **Mid-season join** — team joining after some events: points from join date (default) vs retroactive. | From join date | [ ] |
-| D19 | **Qualification shortfall** — fewer eligible teams than slots. **Resolved:** the championship field is admin-managed — the computed list is a suggestion (seeded by defaults) and admins review/set the final field. | Admin-managed (computed list is a suggestion) | [x] (2026-09-01) |
-| D20 | **Qualified-team declines** — a qualified team declines. **Resolved:** admin-managed — the suggestion rolls to the next eligible team; admins confirm the replacement. | Admin-managed (next-eligible suggestion) | [x] (2026-09-01) |
-| D21 | **Main event as a member event** — is the championship also scored for points? (If yes, its finalize must not re-rank the qualification list used to fill it.) | No (main event is the target, not a scorer) | [ ] |
+| D17 | **Drop-lowest** — per-team across events, applied at read time. **Resolved: 0** (off); a nonzero rule would be a read-time projection when needed. | 0 (off) | [x] (2026-12-13) |
+| D18 | **Mid-season join** — points from join date vs retroactive. **Removed:** there are no explicit team entries and no `joinedAt`; every `FINAL_STANDINGS` entrant earns from every member event. | Removed (implicit entrants) | [x] (2026-12-13, removed) |
+| D19 | **Qualification shortfall** — fewer eligible teams than slots. **Resolved (2026-09-01):** the championship field is admin-managed — the computed list is a suggestion. Qualification itself is deferred (D21). | Admin-managed (computed list is a suggestion) | [x] (2026-09-01) |
+| D20 | **Qualified-team declines** — a qualified team declines. **Resolved (2026-09-01):** admin-managed — the suggestion rolls to the next eligible team; admins confirm. Deferred with qualification. | Admin-managed (next-eligible suggestion) | [x] (2026-09-01) |
+| D21 | **Main event as a member event** — is a championship also scored for points? **Deferred:** there is no qualification in the MVP, so there is no main-event guard to design. | Deferred (no qualification in MVP) | [x] (2026-12-13, deferred) |

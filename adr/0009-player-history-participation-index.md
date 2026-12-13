@@ -67,7 +67,10 @@ No per-player stat rows exist. Two coupled pieces:
   migration needed).
 - **Placement authority unchanged** (RFC-0003 §6): placement is derived once at finalize and stamped
   on team-history rows; circuits and player history both consume it from there.
-- **GSI rule unaffected**: index and team-history items carry no GSI attributes (RFC-0001/0002).
+- **GSI rule unaffected for player history**: index and team-history items carry no GSI attributes.
+  The rule itself was amended for circuits: RFC-0004's contribution rows carry team-scoped GSI
+  attributes (`GSI1PK=TEAM#<teamId>`, `GSI1SK=CIRCUIT#<circuitId>#EVENT#<eventId>`) from day one,
+  even though the team-page endpoint that reads them is follow-up work.
 - **The `icaaFinalizePending` CloudWatch alarm requirement is dropped** (decision D30,
   OPEN-DECISIONS.md): with nothing running in the background there is nothing to monitor.
 
