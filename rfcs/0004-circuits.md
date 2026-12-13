@@ -11,7 +11,7 @@ A **circuit** is a named grouping of member events. Teams earn points at each me
 circuit's placement→points table, and the leaderboard is the sum across member events.
 
 The MVP is **standings-only**. There is no qualification, no roster eligibility, no minimum-events
-rule, and no minimum-field rule. Four constraints shape the design:
+rule, and no minimum-field rule. Five constraints shape the design:
 
 - **Contributions are written at finalize.** Each finalized member event writes one contribution row
   per `FINAL_STANDINGS` entry, inside the same `TransactWriteItems` that finalizes the event
@@ -20,18 +20,21 @@ rule, and no minimum-field rule. Four constraints shape the design:
   there is no team-entry list and no join date.
 - **Standings are aggregated on read.** No stored totals; the standings endpoint sums contribution
   rows from the circuit partition.
-- **No new index.** Circuit items reuse GSI1: `CIRCUIT` for the circuit list, `EVENT#<eventId>` for
-  reverse membership at finalize, `TEAM#<teamId>` for a future team look-back page.
+- **Single circuit per event.** Membership is a `CircuitID` on the event master, not a separate item.
+  An event belongs to at most one circuit; there is no membership CRUD.
+- **One new sparse index.** GSI2 (`GSI2PK=CIRCUIT#<circuitId>`, `GSI2SK=EVENT#<startTime>#<eventId>`)
+  lists a circuit's member events in start-date order. GSI1 still carries `CIRCUIT` for the circuit
+  list and `TEAM#<teamId>` for a future team look-back page.
 
 ## 2. Goals / Non-goals (v1)
 
 ### Goals
-- Circuit entity: name, description, dates, status, member events in `orderIndex` order.
-- **Per-circuit points table** (`DefaultPoints`) with an optional per-event `PointsOverride`.
+- Circuit entity: name, description, dates, status, member events in start-date order (GSI2).
+- **Per-circuit points table** (`DefaultPoints`) with an optional per-event `CircuitPointsOverride`.
 - Contribution rows written from frozen final placements at finalize — one per entrant, including
   DNS/unplaced at zero.
 - Public **standings**: sum of contribution points per team, deterministic order.
-- Admin membership management: add/remove/reorder member events, set an override.
+- Admin circuit assignment: set or clear an event's `CircuitID`, set an override.
 - GSI1 access patterns so a team look-back page is additive later (no migration).
 
 ### Non-goals (defer)
@@ -43,27 +46,29 @@ rule, and no minimum-field rule. Four constraints shape the design:
 - Recompute/publish pipeline, historical/Boston circuit data, team look-back UI, player/individual
   circuits, circuit entry fees or application workflow.
 
-## 3. Data model (additions to the `event-registration` table)
+## 3. Data model (changes to the `event-registration` table)
 
-| Item | PK | SK | GSI1PK | GSI1SK |
-|---|---|---|---|---|
-| Circuit master | `CIRCUIT#<circuitId>` | `CIRCUIT#<circuitId>` | `CIRCUIT` | `CIRCUIT#<startDate>#<circuitId>` |
-| Membership | `CIRCUIT#<circuitId>` | `EVENT#<eventId>` | `EVENT#<eventId>` | `CIRCUIT#<circuitId>` |
-| Contribution | `CIRCUIT#<circuitId>` | `EVENT#<eventId>#TEAM#<teamId>` | `TEAM#<teamId>` | `CIRCUIT#<circuitId>#EVENT#<eventId>` |
+| Item | PK | SK | GSI1PK | GSI1SK | GSI2PK | GSI2SK |
+|---|---|---|---|---|---|---|
+| Circuit master | `CIRCUIT#<circuitId>` | `CIRCUIT#<circuitId>` | `CIRCUIT` | `CIRCUIT#<startDate>#<circuitId>` | — | — |
+| Event (circuit fields) | `EVENT#<eventId>` | `EVENT#<eventId>` | `EVENT` | `EVENT#<startTime>#<eventId>` | `CIRCUIT#<circuitId>` | `EVENT#<startTime>#<eventId>` |
+| Contribution | `CIRCUIT#<circuitId>` | `EVENT#<eventId>#TEAM#<teamId>` | `TEAM#<teamId>` | `CIRCUIT#<circuitId>#EVENT#<eventId>` | — | — |
 
 - **Master fields:** `id`, `name`, `description`, `startDate`, `endDate`, `status`
   (`PLANNED|ACTIVE|COMPLETED`), `DefaultPoints`, `Version`.
-- **Membership fields:** `circuitId`, `eventId`, `orderIndex`, `PointsOverride?`.
+- **Event fields:** `CircuitID` (nil = not in a circuit; one circuit per event) and optional
+  `CircuitPointsOverride`.
 - **Contribution fields:** `circuitId`, `eventId`, `teamId`, `frozenTeamName`, `Placement *int`,
   `Points`, `PointsSource` (`DEFAULT|OVERRIDE` — which table produced the row).
 
-One partition per circuit holds the master, its memberships, and its contributions, so the standings
-read is a single `Query(PK=CIRCUIT#<circuitId>)`.
+One partition per circuit holds the master and its contributions, so the standings read is a single
+`Query(PK=CIRCUIT#<circuitId>)`. The member-event list is a separate sparse-index query,
+`Query(GSI2PK=CIRCUIT#<circuitId>)`, in start-date order. GSI2 is greenfield — no backfill.
 
 - **`Placement` is `*int` with `omitempty`**: `nil` for DNS and unplaced entries. The frozen team name
   is stored on the row so a later team rename does not rewrite history.
-- **`DefaultPoints`/`PointsOverride` are placement→points maps** (`map[int]int`). DynamoDB map keys
-  are strings, so placement keys are serialized as strings: `{"1":100,"2":80,…}`.
+- **`DefaultPoints`/`CircuitPointsOverride` are placement→points maps** (`map[int]int`). DynamoDB
+  map keys are strings, so placement keys are serialized as strings: `{"1":100,"2":80,…}`.
 - Contribution rows carry team-scoped GSI attributes from day one even though the team look-back page
   is a follow-up; nothing reads `GSI1PK=TEAM#…` for circuits in the MVP.
 
@@ -81,12 +86,12 @@ DefaultPoints:                      # placement → points; string keys in Dynam
   "8": 15
 ```
 
-A membership may carry its own `PointsOverride` with the same shape, replacing `DefaultPoints` for
+An event may carry its own `CircuitPointsOverride` with the same shape, replacing `DefaultPoints` for
 that one event.
 
 Resolution per contribution row, in order:
 
-1. `PointsOverride` on the membership, when present — `PointsSource=OVERRIDE`.
+1. `CircuitPointsOverride` on the event, when present — `PointsSource=OVERRIDE`.
 2. `DefaultPoints` on the circuit master — `PointsSource=DEFAULT`.
 3. A placement beyond the table's largest key scores 0.
 4. A nil placement (DNS/unplaced) scores 0 and is still written as a row.
@@ -101,26 +106,27 @@ request:
 
 1. `BuildFinalStandings` produces the frozen entries — bracket-adjusted `placement` (`*int`), or
    `nil` for DNS/unplaced (RFC-0003 §6).
-2. One GSI1 reverse-membership query (`GSI1PK=EVENT#<eventId>`) lists the event's member circuits;
-   one `GetItem` per circuit master loads `DefaultPoints`.
-3. For each member circuit and each final-standings entry, build one contribution row: placed →
-   `Points = (PointsOverride ?? DefaultPoints)[placement]`; DNS/unplaced → `Placement=nil, Points=0`;
-   placement beyond the table → 0. `PointsSource` records which table was used.
+2. Read `CircuitID` and `CircuitPointsOverride` from the EVENT. If `CircuitID` is nil the event
+   belongs to no circuit and no contribution rows are written; otherwise one `GetItem` on the circuit
+   master loads `DefaultPoints`.
+3. For each final-standings entry, build one contribution row: placed →
+   `Points = (CircuitPointsOverride ?? DefaultPoints)[placement]`; DNS/unplaced →
+   `Placement=nil, Points=0`; placement beyond the table → 0. `PointsSource` records which table was
+   used.
 4. `FinalizeEvent` writes, in one `TransactWriteItems`: the updated event, the `FINAL_STANDINGS`
-   record, and one contribution `Put` per row — `2 + N×M` actions for `N` entries and `M` member
-   circuits.
+   record, and one contribution `Put` per row — `2 + N` actions for `N` entries.
 5. **Budget guard:** finalize validates the action count first and refuses above 90 actions with a
-   descriptive error naming the event, member-circuit count, and entrant count — leaving headroom
-   under DynamoDB's 100-action cap.
+   descriptive error naming the event and entrant count — leaving headroom under DynamoDB's
+   100-action cap.
 6. **Idempotency:** the `FINAL_STANDINGS` `Put` is conditioned on `attribute_not_exists(PK)`. A retry
    after a successful finalize sees the record and skips the finalize branch, so contribution rows
    are not rewritten.
 
 Two consequences:
 
-- **Removed member events leave orphaned contribution rows.** The standings read keeps contribution
-  rows only for events still in the membership set; the rest are simply not read, and nothing deletes
-  them.
+- **Removing an event from a circuit leaves orphaned contribution rows.** Clearing the event's
+  `CircuitID` drops it from the GSI2 member list, so the standings read keeps contribution rows only
+  for the circuit's current member events; the rest are simply not read, and nothing deletes them.
 - **Points are frozen at finalize.** There is no re-score path in the MVP. A later correction path
   (event unfinalize → edit → finalize) would rewrite them through this same flow.
 
@@ -142,19 +148,18 @@ event as a member event) is deferred with it.
 |---|---|---|---|
 | GET | `/events/v1/circuits` | public | List circuits (GSI1 `GSI1PK=CIRCUIT`, ordered by start date) |
 | POST | `/events/v1/circuits` | admin | Create circuit |
-| GET | `/events/v1/circuits/by-id/{circuitId}` | public | Detail + `DefaultPoints` + member events in `orderIndex` order |
+| GET | `/events/v1/circuits/by-id/{circuitId}` | public | Detail + `DefaultPoints` + member events from GSI2, in start-date order |
 | PATCH | `/events/v1/circuits/by-id/{circuitId}` | admin | Update fields/settings (`Version` in body) |
-| POST | `/events/v1/circuits/by-id/{circuitId}/events` | admin | Add member event (optional `PointsOverride`) |
-| PATCH | `/events/v1/circuits/by-id/{circuitId}/events/{eventId}` | admin | Reorder or replace `PointsOverride` |
-| DELETE | `/events/v1/circuits/by-id/{circuitId}/events/{eventId}` | admin | Remove member event |
 | GET | `/events/v1/circuits/by-id/{circuitId}/standings` | public | Aggregated standings (strongly consistent) |
 
 The `by-id` shape avoids the ServeMux wildcard ambiguity documented in `spec/api.yaml:306-317`.
-There are **no teams endpoints, no recompute, and no qualify** operations.
+There are **no membership endpoints, no teams endpoints, no recompute, and no qualify** operations:
+"add event to circuit" is a PATCH of the event with `circuitId` (and optional
+`CircuitPointsOverride`); clearing `circuitId` removes it.
 
 **Standings read:** strongly-consistent `Query(PK=CIRCUIT#<circuitId>)`, keep rows whose SK contains
-`#TEAM#`, restrict to events still in the membership set, group by `teamId`, sum `Points`, and sort
-points ↓ → best placement ↑ → name ↑ → id ↑.
+`#TEAM#`, restrict to the circuit's current member events (the GSI2 list), group by `teamId`, sum
+`Points`, and sort points ↓ → best placement ↑ → name ↑ → id ↑.
 
 ## 9. Open product questions
 
@@ -173,18 +178,18 @@ event → deferred (the D19/D20 rules stand for when qualification lands).
 ## 10. UI (icaa.world)
 
 - `/circuits` list; `/circuits/:circuitId` detail + **standings table** (rank, team, points; a
-  per-event breakdown can be derived from the same contribution rows). Event pages can link to their
-  circuits via the reverse-membership GSI1 query.
-- Admin console: circuit create/edit (including `DefaultPoints`), membership add/remove/reorder and
-  per-event override. No qualify or recompute actions (net-new admin work).
+  per-event breakdown can be derived from the same contribution rows). An event page links to its
+  circuit from the event's own `CircuitID`.
+- Admin console: circuit create/edit (including `DefaultPoints`), assign an event to a circuit, and set
+  its per-event override. No qualify or recompute actions (net-new admin work).
 
 ## 11. Checklist
 
-- [ ] `circuits/` domain: circuit, membership, contribution, points resolution + ports
-- [ ] Circuit CRUD + membership endpoints (by-id routes) + tests
+- [ ] `circuits/` domain: circuit, contribution, points resolution + ports
+- [ ] Circuit CRUD (by-id routes) + event `circuitId` PATCH + tests
 - [ ] Contribution rows in the finalize transaction: implicit entrants, frozen points, budget guard
 - [ ] Standings read (aggregate + deterministic sort) + tests
-- [ ] GSI1 `CIRCUIT`/`EVENT#`/`TEAM#` access patterns + adapter isolation test
+- [ ] GSI1 `CIRCUIT`/`TEAM#` + GSI2 `CIRCUIT#` access patterns + adapter isolation test
 - [ ] Frontend circuit list/detail + admin builder
 - [ ] Update `system-docs/docs/services.md` (data model is already recorded in `docs/data.md`)
 - [ ] Follow-ups: team look-back page, roster eligibility (D13–D15), qualification (D19–D21),
