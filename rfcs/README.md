@@ -36,9 +36,9 @@ notes (D27/D28).
 | # | Title | Status | Depends on |
 |---|---|---|---|
 | 0001 | [Teams & Rosters](0001-teams-and-rosters.md) | Draft | 0005 (player UUIDs) |
-| 0002 | [Games, Schedules & Standings](0002-games-schedules-standings.md) | Draft | 0001; 0004 contribution rows in the finalize stamping transaction |
+| 0002 | [Games, Schedules & Standings](0002-games-schedules-standings.md) | Draft | 0001; 0004 (contribution rows in the finalize transaction) |
 | 0003 | [Playoffs](0003-playoffs.md) | Draft | 0001, 0002 |
-| 0004 | [Circuits](0004-circuits.md) · [Current-state implementation plan](0004-circuits-implementation-plan.md) | Draft | 0001, 0002 (contribution rows in the finalize stamping transaction) |
+| 0004 | [Circuits](0004-circuits.md) · [pre-approval implementation plan](0004-circuits-implementation-plan.md) (superseded) | Draft | 0001, 0002 (finalize transaction, `FINAL_STANDINGS`) |
 | 0005 | [Player Profiles](0005-player-profiles.md) | Draft | 0002 (history tab, after RFC-0002 ships) |
 | 0006 | [Event Media & Event Page Redesign](0006-event-media-and-page-redesign.md) | Draft | None — additive; uses existing `assets-api` endpoints |
 | 0007 | [Playwright E2E coverage for event/competition flows](0007-playwright-e2e-event-flows.md) | Draft | ADR-0010; RFC-0002, RFC-0003 |
@@ -56,10 +56,11 @@ Staged, from adversarial review:
    Swiss then backfill + history follow. Stage C and 0004 rows deferred.
 3. **0001 Stage B — backfill** legacy registrations → teams (after 0005 email pass).
 4. **0002** — Event.status, games CRUD, generators, standings, finalize (**lock + one bounded
-   stamping transaction**; 0004's contribution rows live there — additive, no stub needed).
+   transaction**; 0004's contribution rows are written there — additive, no stub needed).
    Boston backfill workstream.
 5. **0003 single-elimination** — bracket + placement authority.
-6. **0004 circuits** — contribution rows in the stamping transaction, standings, qualification.
+6. **0004 circuits** — standings-only: contribution rows written by the event finalize transaction,
+   member-event management, read-time leaderboard. No qualification or recompute.
 7. **0003 double-elimination**.
 8. **0001 Stage C — the registration form swap** last, once teams data is trustworthy.
 9. **0008 multi-field scheduling** — additive, after RFC-0002's schedule UI; field data can ship

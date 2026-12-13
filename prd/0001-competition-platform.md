@@ -62,8 +62,8 @@ towards — **added onto the existing live platform**, not replacing it.
   record scores → run playoffs → finalize → award circuit points — without manual spreadsheet work.
 - **Player profiles are living pages:** bio + derived, trustworthy history (never re-keyed by an
   admin).
-- **Circuits give the season structure:** teams earn points across member events and qualify for a
-  championship.
+- **Circuits give the season structure:** teams earn points across member events on a season
+  leaderboard (a championship field is a follow-up).
 - **The money path keeps working through every phase:** the paid team-registration flow keeps working
   end-to-end; rule changes that touch it (e.g. how late registration closes) are surfaced for a
   decision before they land.
@@ -127,10 +127,11 @@ standings, rendered as a tree, with a decided champion and an unambiguous final 
 **User outcome:** events can crown a real champion and everyone knows the final order.
 
 ### 4.5 Circuits — [RFC-0004](../rfcs/0004-circuits.md)
-Points across a chain of member events, configurable per circuit (points tables, roster-eligibility
-rules, qualification), with standings and qualification to a main championship event. Roster
-eligibility is evaluated on the roster as recorded for each event, so it can't be gamed by last-minute
-changes. **User outcome:** a season has a leaderboard, and the championship field is filled by merit.
+Points across a chain of member events, configurable per circuit (a per-circuit points table with
+optional per-event overrides), with standings summed across member events. Every team in a member
+event's final standings enters the circuit implicitly — no team entries or join dates — and points
+are scored once at finalize. **User outcome:** a season has a trustworthy leaderboard built from
+results admins have already entered. Roster eligibility and championship qualification are deferred.
 
 ## 5. How we ship it (product roadmap)
 
@@ -145,7 +146,7 @@ each RFC.
 | **2 — Team identity** | Teams & rosters ([RFC-0001](../rfcs/0001-teams-and-rosters.md)) | Teams get persistent identity and histories, added alongside what exists today — signing up for an event doesn't change yet | 1 |
 | **3 — Events go live** | Games, schedules & standings ([RFC-0002](../rfcs/0002-games-schedules-standings.md)) | Events that reach the scheduling step show a live, generated-then-edited schedule/standings and can publish results (events before that step show no schedule); recreate the history of the two past events | 2 |
 | **4 — Playoffs** | Playoffs ([RFC-0003](../rfcs/0003-playoffs.md)) | Events can crown a champion with a clear final order | 3 |
-| **5 — Circuits** | Circuits ([RFC-0004](../rfcs/0004-circuits.md)) | Teams earn points across a season and qualify for a championship; points build on the playoff order from Phase 4 | 3, 4 |
+| **5 — Circuits** | Circuits ([RFC-0004](../rfcs/0004-circuits.md)) | Teams earn points across a season on a live leaderboard; points build on the playoff order from Phase 4. Qualification is a follow-up | 3, 4 |
 | **6 — Complete experience** | Sign-up uses real teams; profiles show live history ([RFC-0001](../rfcs/0001-teams-and-rosters.md), [RFC-0005](../rfcs/0005-player-profiles.md)); double-elimination playoffs ([RFC-0003](../rfcs/0003-playoffs.md)) | Now that team identity is trustworthy, signing up can use it; profiles get their history tab | 3, 4, 5 |
 
 > **Hard rule:** the paid team-registration path is never broken. Phases 1–2 add new capabilities
@@ -173,7 +174,7 @@ design review (2026-09-01). The remaining items are safe to ship with their reco
 | **D11 — Stuck brackets** | If a playoff bracket can't resolve (disputed/no-show game), can the event still be finalized? | Assume every bracket finishes — playoffs are just recorded games; admins resolve via game status/score. No separate mode. Accepted risk: an unresolved game blocks finalize. |
 | **D19/D20 — Not enough qualifiers / declines** | If fewer teams qualify than slots, or a qualified team declines, what happens? | Admin-managed championship field — the computed list is a suggestion; admins review and set the final field. |
 
-The remaining decisions (draws, byes, points tables, roster-stability rules, players on multiple
+The remaining decisions (draws, byes, points tables, players on multiple
 teams, when pages become public, etc.) are safe to ship with their recorded defaults; each is open
 in its owning RFC's Open decisions ([index](../rfcs/OPEN-DECISIONS.md)).
 
@@ -196,8 +197,8 @@ in its owning RFC's Open decisions ([index](../rfcs/OPEN-DECISIONS.md)).
 - **Admin runs an event end-to-end:** an admin can take one event from sign-up through scheduling,
   scores, and (where applicable) playoffs and results with correct standings and placements — no
   spreadsheets.
-- **Circuits compute:** standings and a championship field are produced from a season of member events
-  without manual point entry.
+- **Circuits compute:** standings are produced from a season of member events without manual point
+  entry.
 - **The money path is unchanged:** the experience of registering and paying for an event is unchanged
   for teams and captains through every phase.
 - **Security foundation holds:** a security review confirms only the account system can issue logins,

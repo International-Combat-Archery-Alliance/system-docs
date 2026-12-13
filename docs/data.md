@@ -6,7 +6,7 @@ Most state lives in DynamoDB, one table per service, all in `us-east-1`. A coupl
 
 - **Single-table design** with composite keys:
   - `PK` / `SK` (both strings) for the primary access pattern.
-  - `GSI1PK` / `GSI1SK` (projection ALL) for time-ordered listings (nearly everything sorts newest-first).
+  - `GSI1PK` / `GSI1SK` (projection ALL) for time-ordered listings (nearly everything sorts newest-first), plus the circuit access patterns: `GSI1PK=CIRCUIT` (circuit list), `GSI1PK=EVENT#<eventId>` (an event's member circuits), and `GSI1PK=TEAM#<teamId>` (team-scoped contribution rows).
 - **Item discrimination** by attributes (e.g. `Type`, `status`, `Status`) rather than separate tables.
 - **Optimistic locking**: metadata items carry a `Version`; conditional writes / `TransactWriteItems` enforce it (`409 VersionConflict` on mismatch).
 - **TTL** for short-lived data (pending uploads, refresh tokens, idempotency records) so DynamoDB does the cleanup.
@@ -31,6 +31,15 @@ Most state lives in DynamoDB, one table per service, all in `us-east-1`. A coupl
 | `EVENT` | `PK=EVENT#<id>`, `SK=EVENT#<id>` | `GSI1PK=EVENT`, `GSI1SK=EVENT#<StartTime>#<id>` (list by start time). Stores prices, team size range, TZ, rules/image refs, sign-up stats, `MailingListGroupID`. |
 | `REGISTRATION` | `PK=EVENT#<eventId>`, `SK=REGISTRATION#<email>` | `Type` `BY_INDIVIDUAL`/`BY_TEAM` (team keyed by captain email), `Paid` flag, `Version`. |
 | `REGISTRATION_INTENT` | `PK=EVENT#<eventId>`, `SK=REG_INTENT#<email>` | Links pending Stripe session; 30-min expiry. Registration + intent + event-stats update are written in **one transaction**; paying or expiry deletes the intent. |
+| `CIRCUIT` (master) | `PK=CIRCUIT#<id>`, `SK=CIRCUIT#<id>` | `GSI1PK=CIRCUIT`, `GSI1SK=CIRCUIT#<startDate>#<id>` (circuit list by start date). `name`, `description`, `startDate`, `endDate`, `status` (`PLANNED`/`ACTIVE`/`COMPLETED`), `DefaultPoints` (placement→points map with string keys), `Version`. |
+| `CIRCUIT` (membership) | `PK=CIRCUIT#<id>`, `SK=EVENT#<eventId>` | `GSI1PK=EVENT#<eventId>`, `GSI1SK=CIRCUIT#<id>` (reverse lookup of an event's member circuits at finalize). `orderIndex`, optional `PointsOverride`. |
+| `CIRCUIT` (contribution) | `PK=CIRCUIT#<id>`, `SK=EVENT#<eventId>#TEAM#<teamId>` | `GSI1PK=TEAM#<teamId>`, `GSI1SK=CIRCUIT#<id>#EVENT#<eventId>` (team-scoped look-back). `frozenTeamName`, `Placement` (nil for DNS/unplaced), `Points`, `PointsSource` (`DEFAULT`/`OVERRIDE`). Written in the event finalize transaction; standings sum these on read. |
+
+The circuit partition (`PK=CIRCUIT#<id>`) holds the master, its memberships, and its contributions, so
+the standings read is one strongly-consistent `Query` over that partition. Circuit items carry GSI1
+attributes — the convention is now **EVENT masters, TEAM masters, and CIRCUIT items**; participation,
+game, roster-membership, and team-history rows still carry none, and the adapter test proves they
+cannot leak into the events or teams listings.
 
 The tournament write model — event phases, one event version, revision-staged qualifying schedules,
 bracket seed snapshots, and final standings snapshots — is described in

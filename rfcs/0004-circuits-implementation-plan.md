@@ -1,5 +1,11 @@
 # ICAA team circuits: current-state implementation plan
 
+> **Superseded (2026-12-13, INT-77).** This investigation predates the approved circuits MVP scope.
+> Its proposed architecture — a separate recompute/publish run pipeline, explicit team entries with
+> `joinedAt`, and a minimum-field rule — was **not adopted**. [RFC-0004](0004-circuits.md) is the
+> design authority: standings-only, contribution rows written in the event finalize transaction,
+> implicit entrants, aggregation on read. Kept as context for the pre-approval investigation.
+
 **Orchestrator:** `ses_da1d3c164ffemCIoOO4P3zC7se`  
 **Mode:** investigation and planning only; no implementation or issue mutations  
 **Date:** 2026-12-09  

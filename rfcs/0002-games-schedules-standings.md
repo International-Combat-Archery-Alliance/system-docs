@@ -1,8 +1,8 @@
 # RFC-0002: Games, Schedules & Standings
 
 > Status: **Draft** · Date: 2026-08-31 (revised after adversarial review)
-> Depends on: RFC-0001 (teams & event participation); RFC-0004 contribution rows (in the finalize
-> stamping transaction, §11)
+> Depends on: RFC-0001 (teams & event participation); RFC-0004 contribution rows (written in the
+> finalize transaction, §11)
 > MVP staging (INT-44..54): ships on RFC-0001 teams-lite (Team master only, no roster validation —
 > ADR-0002 permissive exception) + admin participation seed (`CONFIRMED` direct, `snapshot=[]`,
 > bypasses Stage C Stripe flow); RFC-0004 contribution rows and player history index deferred
@@ -52,9 +52,10 @@ Game:                PK = "GAME#<eventId>"          SK = "GAME#<phase>#<round%02
 - **SK ordering:** round/seq are **zero-padded** (`%02d`) so lexical order == schedule order within a
   phase. `PLAYOFF` sorts before `QUALIFYING` lexically ('P' < 'Q'); the handler must order QUALIFYING
   before PLAYOFF explicitly (generator tests assert SK ordering).
-- **Rule:** only EVENT masters and TEAM masters carry `GSI1PK`/`GSI1SK`; **GAME, participation,
-  membership, team-history, and CIRCUIT items carry NO GSI attributes** (prevents poisoning the
-  existing GSI1 events-list query that `begins_with(GSI1SK, "EVENT#")`).
+- **Rule:** only EVENT masters, TEAM masters, and CIRCUIT items (master/membership/contribution,
+  RFC-0004 §3) carry `GSI1PK`/`GSI1SK`; **GAME, participation, roster-membership, team-history, and
+  every other item type carry NO GSI attributes** (prevents poisoning the existing GSI1 events- and
+  teams-list queries).
 
 ### Event changes
 - `status: OPENED | IN_PROGRESS | FINALIZED`, **optional in the API spec** (defaults server-side to
@@ -159,8 +160,8 @@ games but is not marked `WITHDRAWN`/DNS.
    `placement` from the committed games (single derivation rule, RFC-0003 §6), then stamp
    `result {record, pf, pa, placement}` on each participant's team-history item
    (`TEAM#<teamId>/EVENT#<eventId>`, RFC-0001 §3) and write RFC-0004's circuit contribution rows —
-   idempotent keyed puts, ≤ ~48 actions at 16 teams, one `TransactWriteItems`. The same transaction
-   sets `finalizeCompleteAt = now` (admin-UI visibility only).
+   idempotent keyed puts, one bounded `TransactWriteItems` sized by entrant × member-circuit count
+   (RFC-0004 §5). The same transaction sets `finalizeCompleteAt = now` (admin-UI visibility only).
 
 An interrupted finalize is a **visible request error**; `finalize`/`recompute` simply re-run and
 re-stamp (`finalize` never short-circuits on the marker). **There is no CloudWatch alarm or SNS for
@@ -170,9 +171,9 @@ cannot be silent, and re-run heals it idempotently.
 **State-machine invariants:**
 - Stamped `result`/contribution rows exist ⇔ `status=FINALIZED`. Any other status/state includes
   no stamped results for the event.
-- **`recompute` refuses unless `status=FINALIZED`** — its legit uses are re-deriving after
-  circuit/settings changes and healing a partially-committed finalize (RFC-0004 §5). After
-  unfinalize, the only path back is `finalize`.
+- **`recompute` refuses unless `status=FINALIZED`** — its legitimate use is healing a
+  partially-committed finalize. After unfinalize, the only path back is `finalize`. There is no
+  circuit-level recompute: circuit points are frozen at finalize (RFC-0004 §5).
 - **`finalize` always re-stamps the whole event** (never short-circuits).
 - **`unfinalize`** (admin, audited; records `{who, when, why}`) flips `FINALIZED → IN_PROGRESS` and
   clears the stamped `result` rows, contribution rows, and `finalizeCompleteAt` — bounded updates in
@@ -258,7 +259,7 @@ the player history index are deferred (additive, no stub needed; re-finalize hea
       stamps) — ADR-0009
 - [ ] No CloudWatch alarm for finalize: synchronous/bounded; visibility = request error + admin UI
       state + idempotent re-run (decision D30)
-- [ ] Circuit contribution rows in the finalize stamping transaction (RFC-0004 §5) — additive, no
+- [ ] Circuit contribution rows in the finalize transaction (RFC-0004 §5) — additive, no
       stub needed
 - [ ] Player event index in RFC-0001 participation transactions (intent/expiry/snapshot-adjust/
       late-team) + `GET /events/v1/players/{playerId}/history` (ADR-0009)
