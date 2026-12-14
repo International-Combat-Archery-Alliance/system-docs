@@ -5,14 +5,14 @@ The website is a **React + TypeScript SPA** built with **Vite**, **TailwindCSS**
 ## Key stack
 
 - Routing: `react-router-dom` (`<BrowserRouter>`)
-- Data fetching: TanStack Query + `openapi-fetch`/`openapi-react-query`, typed clients generated per backend into `src/api/*.d.ts` (`bun run codegen` pulls each service's `/openapi.json` from `api.icaa.world`)
+- Data fetching: TanStack Query with clients generated per backend by `@hey-api/openapi-ts` (`bun run codegen`) into `src/api/<service>/` (e.g. `src/api/events/`) — a fetch client, types, an SDK, and TanStack Query option factories; codegen pulls each service's `openapi.json` from `api.icaa.world`
 - Forms: React Hook Form + Zod; widgets: `@react-oauth/google`, `react-turnstile`, `@stripe/react-stripe-js`, EditorJS (article content), maplibre/react-map-gl
 - Observability: New Relic browser agent + OpenTelemetry web SDK (dev traces to local OTLP endpoint)
 - Tooling: `bun` (install/lint/build/dev)
 
 ## Pages
 
-The SPA covers: home and static info pages, events (listing, details, free-agent/team registration, payment + confirmation), articles, newsletter signup, donations (embedded checkout + thank-you), the admin console, MVP voting, ESPN pages, and a contact page that posts to Formspree (endpoint in `src/pages/Contact.tsx`). Exact paths are declared in `src/App.tsx`.
+The SPA covers: home and static info pages, events (listing, details, free-agent/team registration, payment + confirmation), circuits (public `/circuits` list and `/circuits/:circuitId` detail + standings), articles, newsletter signup, donations (embedded checkout + thank-you), the admin console (including the circuits console: create/edit circuit + points table, assign member events), MVP voting, ESPN pages, and a contact page that posts to Formspree (endpoint in `src/pages/Contact.tsx`). Exact paths are declared in `src/App.tsx`.
 
 ## API wiring
 

@@ -185,13 +185,13 @@ event → deferred (the D19/D20 rules stand for when qualification lands).
 
 ## 11. Checklist
 
-- [ ] `circuits/` domain: circuit, contribution, points resolution + ports
-- [ ] Circuit CRUD (by-id routes) + event `circuitId` PATCH + tests
-- [ ] Contribution rows in the finalize transaction: implicit entrants, frozen points, budget guard
-- [ ] Standings read (aggregate + deterministic sort) + tests
-- [ ] GSI1 `CIRCUIT`/`TEAM#` + GSI2 `CIRCUIT#` access patterns + adapter isolation test
-- [ ] Frontend circuit list/detail + admin builder
-- [ ] Update `system-docs/docs/services.md` (data model is already recorded in `docs/data.md`)
+- [x] `circuits/` domain: circuit, contribution, points resolution + ports
+- [x] Circuit CRUD (by-id routes) + event `circuitId` PATCH + tests
+- [x] Contribution rows in the finalize transaction: implicit entrants, frozen points, budget guard
+- [x] Standings read (aggregate + deterministic sort) + tests
+- [x] GSI1 `CIRCUIT`/`TEAM#` + GSI2 `CIRCUIT#` access patterns + adapter isolation test
+- [ ] Frontend circuit list/detail + admin builder (implemented in icaa.world PRs INT-83/INT-84/INT-85; tick when merged/deployed)
+- [x] Update `system-docs/docs/services.md` (data model is already recorded in `docs/data.md`)
 - [ ] Follow-ups: team look-back page, roster eligibility (D13–D15), qualification (D19–D21),
       historical/Boston data
 
