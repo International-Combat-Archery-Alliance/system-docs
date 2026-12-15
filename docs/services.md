@@ -61,10 +61,12 @@ One-off donations via Stripe embedded checkout.
 
 ## event-registration — `/events`
 
-The largest service: events, registrations, paid checkout, confirmations, mailing-list groups. The only service with write access to the Terraform-managed `event-registration` table.
+The largest service: events, registrations, paid checkout, confirmations, mailing-list groups, circuits. The only service with write access to the SAM-managed `event-registration` table.
 
 - Event CRUD (public read, admin create/update; creating an event also provisions its MailerLite group) plus a paid registration flow: Turnstile-checked, creates registration + intent + Stripe checkout in one transaction, returns `{ clientSecret, expiresAt, registration }`. A deprecated free-signup route still exists.
 - A Stripe webhook (handled **outside** the OpenAPI spec) verifies `Stripe-Signature`: on `checkout.session.completed` it marks the registration paid, sends the confirmation email (MailerSend, `info@icaa.world`), and adds the subscriber to the event's MailerLite group; on `expired` it deletes the registration + intent. Admin test endpoints exercise email + MailerLite.
+- **Circuits**: a circuit groups member events and is scored by a placement→points table. CRUD: public `GET /events/v1/circuits` (list), `GET /events/v1/circuits/by-id/{circuitId}` (detail, including member events), and `GET /events/v1/circuits/by-id/{circuitId}/standings`; admin `POST /events/v1/circuits` (create) and `PATCH /events/v1/circuits/by-id/{circuitId}` (version-guarded update). The circuit→event association lives **on the event** (`circuitId` + optional `circuitPointsOverride`), set or cleared via the event PATCH — there are no membership endpoints. Contribution rows are written atomically in the event finalize transaction (frozen points), and standings aggregate them on read over the circuit's current member events.
+- **Operational note** — points are frozen at finalize, so configure the circuit and any per-event override **before** finalizing each event. Editing the circuit's points table or an event's override afterward does not re-score already-finalized events. An override replaces the circuit default for that event only; a placement beyond the table, or DNS/unplaced, scores zero.
 - Storage: DynamoDB `event-registration`. Items (`EVENT#<id>`, `REGISTRATION#<email>` under the event, `REG_INTENT#<email>` for pending checkouts, 30-min expiry) — see [data.md](data.md).
 - Integrations: Stripe, MailerSend, MailerLite, Cloudflare Turnstile.
 - Routes: `spec/api.yaml` in the `event-registration` repo (except the webhook above).

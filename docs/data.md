@@ -26,7 +26,7 @@ Most state lives in DynamoDB, one table per service, all in `us-east-1`. A coupl
 |---|---|---|
 | `FILE` / `FOLDER` | `PK=PATH#<parent>`, `SK=NAME#<name>` | Root folder is a known `PATH#/`/`NAME#/` UUID. Folders hold `ContentCount`, bumped in the same transaction as child create/delete. `Version` lock. Pending uploads get a 1 h TTL until confirmed. |
 
-### `event-registration` — created by Terraform (`infra`), PITR + deletion protection
+### `event-registration` — created by SAM (event-registration), PITR + deletion protection
 | Item type | Keys | Notes |
 |---|---|---|
 | `EVENT` | `PK=EVENT#<id>`, `SK=EVENT#<id>` | `GSI1PK=EVENT`, `GSI1SK=EVENT#<StartTime>#<id>` (list by start time). `CircuitID` (nil = not in a circuit) and optional `CircuitPointsOverride` (placement→points map); when `CircuitID` is set, `GSI2PK=CIRCUIT#<CircuitID>`, `GSI2SK=EVENT#<StartTime>#<id>` lists the circuit's member events in start-date order. Stores prices, team size range, TZ, rules/image refs, sign-up stats, `MailingListGroupID`. |
